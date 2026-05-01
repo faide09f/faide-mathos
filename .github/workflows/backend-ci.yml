@@ -1,0 +1,4 @@
+name: Backend CI & Publish (disabled)
+
+# This workflow has been disabled and archived to backend-disabled/.github_workflows_backend-ci.yml
+# The repository is now frontend-only and the backend CI should not run.

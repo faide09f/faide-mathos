@@ -1,0 +1,241 @@
+import React, { useState, useEffect, useRef } from "react";
+// 1. Updated Import
+import { supabase } from "@/supabaseClient";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { motion, AnimatePresence } from "framer-motion";
+import { MessageCircle, X, Send, Users, ChevronDown } from "lucide-react";
+
+export default function GroupChat({ profile }) {
+  const [open, setOpen] = useState(false);
+  const [classes, setClasses] = useState([]);
+  const [selectedClass, setSelectedClass] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const [showClassPicker, setShowClassPicker] = useState(false);
+  const bottomRef = useRef(null);
+  const openRef = useRef(false);
+
+  const isTeacher = profile?.role === "teacher";
+
+  // Load user's classes
+  useEffect(() => {
+    if (!profile?.user_email) return;
+
+    async function loadClasses() {
+      let query = supabase.from('classroom').select('*');
+
+      if (isTeacher) {
+        query = query.eq('teacher_email', profile.user_email);
+      } else {
+        // Find classes where student_emails array contains the user's email
+        query = query.contains('student_emails', [profile.user_email]);
+      }
+
+      const { data, error } = await query;
+      if (data) {
+        setClasses(data);
+        if (data.length > 0) setSelectedClass(data[0]);
+      }
+    }
+    loadClasses();
+  }, [profile?.user_email, isTeacher]);
+
+  // Load messages and handle Real-time Subscription
+  useEffect(() => {
+    if (!selectedClass) return;
+    setMessages([]);
+
+    // 2. Initial load of messages
+    const fetchMessages = async () => {
+      const { data } = await supabase
+        .from('chatmessage')
+        .select('*')
+        .eq('classroom_id', selectedClass.id)
+        .order('created_at', { ascending: true }) // Supabase usually uses created_at
+        .limit(60);
+
+      if (data) setMessages(data);
+    };
+
+    fetchMessages();
+
+    // 3. Supabase Real-time Subscription
+    const channel = supabase
+      .channel(`room-${selectedClass.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'chatmessage',
+          filter: `classroom_id=eq.${selectedClass.id}`,
+        },
+        (payload) => {
+          const newMessage = payload.new;
+          setMessages((prev) => {
+            if (prev.find(m => m.id === newMessage.id)) return prev;
+            if (!openRef.current) setUnread(u => u + 1);
+            return [...prev, newMessage];
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [selectedClass]);
+
+  useEffect(() => {
+    openRef.current = open;
+    if (open) {
+      setUnread(0);
+      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const sendMessage = async () => {
+    if (!input.trim() || sending || !selectedClass) return;
+    setSending(true);
+    const text = input.trim();
+    setInput("");
+
+    // 4. Supabase Insert Message
+    const { error } = await supabase
+      .from('chatmessage')
+      .insert([{
+        classroom_id: selectedClass.id,
+        sender_email: profile.user_email,
+        sender_name: profile.full_name || profile.user_email.split("@")[0],
+        message: text,
+      }]);
+
+    if (error) console.error("Chat error:", error);
+    setSending(false);
+  };
+
+  const handleKey = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  };
+
+  const isMe = (msg) => msg.sender_email === profile.user_email;
+
+  const formatTime = (dateStr) => {
+    if (!dateStr) return "";
+    return new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+
+  if (classes.length === 0) return null;
+
+  return (
+    <div className="fixed bottom-6 right-6 z-50">
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="mb-3 w-80 h-[460px] bg-card border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between px-4 py-3 border-b bg-primary text-primary-foreground rounded-t-2xl">
+              <div className="flex-1 min-w-0">
+                {classes.length === 1 ? (
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 flex-shrink-0" />
+                    <span className="font-bold text-sm truncate">{selectedClass?.class_name}</span>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowClassPicker(v => !v)}
+                    className="flex items-center gap-2 w-full hover:opacity-80 transition-opacity"
+                  >
+                    <Users className="w-4 h-4 flex-shrink-0" />
+                    <span className="font-bold text-sm truncate flex-1 text-left">{selectedClass?.class_name}</span>
+                    <ChevronDown className={`w-3 h-3 flex-shrink-0 transition-transform ${showClassPicker ? "rotate-180" : ""}`} />
+                  </button>
+                )}
+              </div>
+              <button onClick={() => setOpen(false)} className="opacity-70 hover:opacity-100 transition-opacity ml-2">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Class Picker */}
+            {showClassPicker && (
+              <div className="border-b bg-background max-h-40 overflow-y-auto">
+                {classes.map(c => (
+                  <button
+                    key={c.id}
+                    onClick={() => { setSelectedClass(c); setShowClassPicker(false); }}
+                    className={`w-full px-4 py-2.5 text-left text-sm flex items-center gap-2 hover:bg-secondary transition-colors ${
+                      selectedClass?.id === c.id ? "text-primary font-semibold bg-primary/5" : "text-foreground"
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    {c.class_name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Messages Area */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {messages.map(msg => (
+                <div key={msg.id} className={`flex flex-col ${isMe(msg) ? "items-end" : "items-start"}`}>
+                  {!isMe(msg) && (
+                    <span className="text-xs text-muted-foreground mb-0.5 ml-1">
+                      {msg.sender_name || msg.sender_email.split("@")[0]}
+                    </span>
+                  )}
+                  <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-sm leading-snug ${
+                    isMe(msg) ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-secondary text-foreground rounded-bl-sm"
+                  }`}>
+                    {msg.message}
+                  </div>
+                  <span className="text-[10px] text-muted-foreground mt-0.5 mx-1">
+                    {formatTime(msg.created_at)}
+                  </span>
+                </div>
+              ))}
+              <div ref={bottomRef} />
+            </div>
+
+            {/* Input Area */}
+            <div className="p-3 border-t flex gap-2">
+              <Input
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                onKeyDown={handleKey}
+                placeholder="Type a message..."
+                className="flex-1 rounded-xl text-sm h-9"
+              />
+              <Button size="icon" className="h-9 w-9 rounded-xl" onClick={sendMessage} disabled={!input.trim() || sending}>
+                <Send className="w-4 h-4" />
+              </Button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <button
+        onClick={() => setOpen(v => !v)}
+        className="w-14 h-14 bg-primary text-primary-foreground rounded-full shadow-lg flex items-center justify-center hover:scale-105 transition-transform relative"
+      >
+        <MessageCircle className="w-6 h-6" />
+        {unread > 0 && !open && (
+          <span className="absolute -top-1 -right-1 w-5 h-5 bg-destructive text-destructive-foreground text-xs font-bold rounded-full flex items-center justify-center">
+            {unread > 9 ? "9+" : unread}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
