@@ -115,7 +115,7 @@ serve(async (req) => {
         model: "gpt-4o-mini",
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: "You generate 9th-grade math content. Always use LaTeX for math. Return strict JSON." },
+          { role: "system", content: "You generate 11th-grade math content. Always use LaTeX for math. Return strict JSON." },
           { role: "user", content: buildPrompt(task, payload) },
         ],
       }),
