@@ -29,3 +29,9 @@ dist-ssr
 
 .vite
 .env.local
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example
